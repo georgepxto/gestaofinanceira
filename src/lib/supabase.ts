@@ -309,7 +309,7 @@ export const saldosFunctions = {
 };
 
 export const pessoasFunctions = {
-  async getAll(): Promise<{ id: string; nome: string; limite_mensal?: number | null }[]> {
+  async getAll(): Promise<{ id: string; nome: string; limite_mensal?: number | null; limites_por_mes?: unknown }[]> {
     if (!supabase) return [];
     const { data, error } = await supabase
       .from("pessoas")
@@ -356,6 +356,22 @@ export const pessoasFunctions = {
 
     if (error) {
       console.error("Erro ao salvar limite:", error);
+      return false;
+    }
+
+    return true;
+  },
+
+  /** Limites só de um mês da pessoa ("yyyy-MM" → valor); {} tira todos. */
+  async updateLimitesPorMes(nome: string, limites: Record<string, number>): Promise<boolean> {
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from("pessoas")
+      .update({ limites_por_mes: limites })
+      .eq("nome", nome);
+
+    if (error) {
+      console.error("Erro ao salvar limite do mês:", error);
       return false;
     }
 

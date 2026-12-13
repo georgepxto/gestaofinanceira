@@ -45,3 +45,40 @@ export function pegouNoMesPorPessoa(
   }
   return total;
 }
+
+/** Limites só de um mês: pessoa → "yyyy-MM" → valor. */
+export type LimitesPorMes = Record<string, Record<string, number>>;
+
+/**
+ * O limite que vale para a pessoa no mês: o daquele mês, se tiver, senão o de
+ * todo mês. undefined = sem limite.
+ */
+export function limiteNoMes(
+  fixos: Record<string, number>,
+  porMes: LimitesPorMes,
+  pessoa: string,
+  mes: string,
+): number | undefined {
+  return porMes[pessoa]?.[mes] ?? fixos[pessoa];
+}
+
+/** O limite de cada pessoa no mês, juntando o de todo mês com o só daquele mês. */
+export function limitesDoMes(fixos: Record<string, number>, porMes: LimitesPorMes, mes: string): Record<string, number> {
+  const total: Record<string, number> = { ...fixos };
+  for (const [pessoa, meses] of Object.entries(porMes)) {
+    const v = meses[mes];
+    if (v != null && v > 0) total[pessoa] = v;
+  }
+  return total;
+}
+
+/** Lê a coluna limites_por_mes (jsonb): só meses "yyyy-MM" com valor positivo. */
+export function lerLimitesPorMes(bruto: unknown): Record<string, number> {
+  const meses: Record<string, number> = {};
+  if (!bruto || typeof bruto !== "object") return meses;
+  for (const [mes, v] of Object.entries(bruto as Record<string, unknown>)) {
+    const n = Number(v);
+    if (/^\d{4}-\d{2}$/.test(mes) && n > 0) meses[mes] = n;
+  }
+  return meses;
+}

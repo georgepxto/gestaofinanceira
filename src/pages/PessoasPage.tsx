@@ -7,7 +7,7 @@ import { useAppContext } from "../context";
 import { GuidedTourOverlay } from "../components/GuidedTourOverlay";
 import { PageHeader } from "../components/ui/PageHeader";
 import { useGuidedTour, usePageTutorialHelpButton, useIsMobile } from "../hooks";
-import { formatCurrency, formatCurrencyValue, parseCurrency } from "../utils/calculations";
+import { formatCurrency, parseCurrency } from "../utils/calculations";
 import { situacaoDoLimite } from "../utils/limites";
 import { MoneyInput } from "../components/ui/MoneyInput";
 import { formatPercent } from "../utils/dinheiro";
@@ -24,6 +24,8 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { PainelDetalhe } from "../components/ui/PainelDetalhe";
 import { FormSheet, Campo, campoClasse } from "../components/ui/FormSheet";
 import { RegistrarPagamento } from "../components/receber/RegistrarPagamento";
+import { FolhaLimite, type EscopoLimite } from "../components/receber/FolhaLimite";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useAcaoPrincipalDaPagina } from "../components/layout/AcaoPrincipalContext";
 
 interface DevedoresTutorialStep {
@@ -96,6 +98,7 @@ export const PessoasPage = () => {
     setFiltroPessoaDivida,
     setFiltroStatusDivida,
     limites,
+    limitesMes,
     definirLimite,
   } = ctx;
   const navigate = useNavigate();
@@ -106,9 +109,8 @@ export const PessoasPage = () => {
   const [pagando, setPagando] = useState<string | null>(null);
   // Limite por mês: no cadastro (opcional) e na folha "Limite por mês".
   const [limiteNovo, setLimiteNovo] = useState("");
+  const [escopoNovo, setEscopoNovo] = useState<EscopoLimite>("fixo");
   const [editandoLimite, setEditandoLimite] = useState<string | null>(null);
-  const [valorLimite, setValorLimite] = useState("");
-  const [salvandoLimite, setSalvandoLimite] = useState(false);
   const isMobile = useIsMobile();
   // "Nova pessoa" é o botão laranja desta tela no desktop.
   useAcaoPrincipalDaPagina(!isMobile);
@@ -152,24 +154,15 @@ export const PessoasPage = () => {
     setAdding(true);
     const limite = parseCurrency(limiteNovo);
     await handleAddPessoa(async (nome) => {
-      if (limite > 0) await definirLimite(nome, limite);
+      if (limite > 0) await definirLimite(nome, limite, escopoNovo === "mes" ? mesChave : undefined);
     });
     setAdding(false);
     setShowAddForm(false);
     setLimiteNovo("");
+    setEscopoNovo("fixo");
   };
 
-  const abrirLimite = (nome: string) => {
-    setValorLimite(limites[nome] ? formatCurrencyValue(limites[nome]) : "");
-    setEditandoLimite(nome);
-  };
-  const salvarLimite = async (limite: number | null) => {
-    if (!editandoLimite) return;
-    setSalvandoLimite(true);
-    const ok = await definirLimite(editandoLimite, limite);
-    setSalvandoLimite(false);
-    if (ok) setEditandoLimite(null);
-  };
+  const abrirLimite = (nome: string) => setEditandoLimite(nome);
 
   const handleDelete = (nome: string) => {
     setModalConfirm({
@@ -184,6 +177,8 @@ export const PessoasPage = () => {
   };
 
   const mesNome = format(mesVisualizacao, "MMMM", { locale: ptBR });
+  const mesChave = format(mesVisualizacao, "yyyy-MM");
+  const soDoMes = (nome: string) => limitesMes[nome]?.[mesChave] != null;
   const linhas = pessoas
     .map((nome) => {
       const p = pendenciasDaPessoa(nome, ctx);
@@ -364,7 +359,9 @@ export const PessoasPage = () => {
 
             <section>
               <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-sm text-fg">Limite por mês</h3>
+                <h3 className="text-sm text-fg">
+                  {soDoMes(aberta.nome) ? `Limite só de ${mesNome}` : "Limite por mês"}
+                </h3>
                 <button type="button" onClick={() => abrirLimite(aberta.nome)} className="text-xs text-fg-2 hover:text-fg underline underline-offset-2 transition-colors min-h-[44px] md:min-h-0">
                   {aberta.lim ? "Alterar" : "Definir limite"}
                 </button>
@@ -500,6 +497,7 @@ export const PessoasPage = () => {
           setShowAddForm(false);
           setNovaPessoa("");
           setLimiteNovo("");
+          setEscopoNovo("fixo");
         }}
         onEnviar={handleAdd}
         rotuloEnviar="Adicionar pessoa"
@@ -520,41 +518,30 @@ export const PessoasPage = () => {
         <Campo
           rotulo="Limite por mês (opcional)"
           htmlFor="devedor-limite"
-          dica="Quanto ela pode pegar por mês. Passando disso você só recebe um aviso."
+          dica={
+            escopoNovo === "mes"
+              ? `Quanto ela pode pegar só em ${mesNome}. Passando disso você só recebe um aviso.`
+              : "Quanto ela pode pegar por mês. Passando disso você só recebe um aviso."
+          }
         >
           <MoneyInput id="devedor-limite" value={limiteNovo} onChange={setLimiteNovo} />
+          {parseCurrency(limiteNovo) > 0 && (
+            <SegmentedControl
+              className="mt-2"
+              rotulo="O limite vale para"
+              cheio
+              tamanho="sm"
+              segmentos={[
+                { chave: "fixo", rotulo: "Todo mês", ativo: escopoNovo === "fixo", onClick: () => setEscopoNovo("fixo") },
+                { chave: "mes", rotulo: `Só em ${mesNome}`, ativo: escopoNovo === "mes", onClick: () => setEscopoNovo("mes") },
+              ]}
+            />
+          )}
         </Campo>
       </FormSheet>
 
-      {/* Limite por mês */}
-      <FormSheet
-        aberto={!!editandoLimite}
-        titulo={editandoLimite && limites[editandoLimite] ? "Alterar limite" : "Definir limite"}
-        aviso={editandoLimite ? `Quanto ${editandoLimite} pode pegar por mês. Passando disso, só aparece um aviso.` : undefined}
-        onFechar={() => setEditandoLimite(null)}
-        onEnviar={() => salvarLimite(parseCurrency(valorLimite))}
-        rotuloEnviar="Salvar limite"
-        enviando={salvandoLimite}
-        podeEnviar={parseCurrency(valorLimite) > 0}
-        valor={
-          <MoneyInput
-            tamanho="heroi"
-            value={valorLimite}
-            onChange={setValorLimite}
-            aria-label="Limite por mês"
-            data-autofocus
-          />
-        }
-        acaoRodape={
-          editandoLimite && limites[editandoLimite] ? (
-            <Button variante="fantasma" onClick={() => salvarLimite(null)} disabled={salvandoLimite}>
-              Tirar limite
-            </Button>
-          ) : undefined
-        }
-      >
-        {null}
-      </FormSheet>
+      {/* Limite: de todo mês ou só do mês na tela */}
+      <FolhaLimite pessoa={editandoLimite} onFechar={() => setEditandoLimite(null)} />
 
       <GuidedTourOverlay
         show={showTutorial}

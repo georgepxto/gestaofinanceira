@@ -1,4 +1,5 @@
-import { Pencil, Trash2, CreditCard, Wallet, Undo2, MessageSquare, CheckCircle, Banknote, Receipt } from "lucide-react";
+import { useState } from "react";
+import { Pencil, Trash2, CreditCard, Wallet, Undo2, MessageSquare, CheckCircle, Banknote, Receipt, Gauge } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useAppContext } from "../../context";
@@ -7,6 +8,8 @@ import { PageErrorState, PageLoadingState } from "../ui/AsyncState";
 import type { ParcelaAtiva, ResumoMensal } from "../../types";
 import type { PagamentoParcial } from "../../types/extended";
 import { formatCurrency } from "../../utils/calculations";
+import { situacaoDoLimite } from "../../utils/limites";
+import { FolhaLimite } from "../receber/FolhaLimite";
 import { formatPercent, rotuloDia } from "../../utils/dinheiro";
 import { toActionableErrorMessage } from "../../utils/feedbackMessages";
 import { KpiStrip, Kpi } from "../ui/KpiStrip";
@@ -86,7 +89,11 @@ export function TabGastos({
   const mesChave = format(mesVisualizacao, "yyyy-MM");
   const nomeMes = format(mesVisualizacao, "MMMM", { locale: ptBR });
   // Os chips de pessoa mostram o total do mês de cada uma — sem os filtros.
-  const { resumoDoMes } = useAppContext();
+  const { resumoDoMes, limites, limitesMes } = useAppContext();
+  // Limite do mês: o que cada pessoa pegou no mês contra o limite que vale nele.
+  const [editandoLimite, setEditandoLimite] = useState<string | null>(null);
+  const limiteDoMes = (pessoa: string) => situacaoDoLimite(limites[pessoa], totalDoMes(pessoa));
+  const passaram = resumoDoMes.filter((r) => limiteDoMes(r.pessoa)?.passou).map((r) => r.pessoa);
   const totalDoMes = (pessoa: string) => resumoDoMes.find((r) => r.pessoa === pessoa)?.total || 0;
   const resumoPessoa = filtroPessoaGasto ? resumoDoMes.find((r) => r.pessoa === filtroPessoaGasto) : undefined;
 
@@ -128,6 +135,13 @@ export function TabGastos({
           valor={<AnimatedNumber valor={totalAReceber} className="text-[20px]" />}
           meta={`só de ${nomeMes}`}
         />
+        {passaram.length > 0 && (
+          <Kpi
+            rotulo="Passaram do limite"
+            valor={<span className="text-[20px] tabular-nums text-accent-ink">{passaram.length}</span>}
+            meta={passaram.join(", ")}
+          />
+        )}
       </KpiStrip>
 
       {/* Filtrando uma pessoa: o mês dela e as ações do mês (pagar, fechar).
@@ -142,6 +156,8 @@ export function TabGastos({
         const estaQuitado = temPagamentos && restante <= 0.009;
         const estaFechado = isMesFechado(pessoa);
         const mesFechadoData = getMesFechado(pessoa);
+        const lim = limiteDoMes(pessoa);
+        const limiteSoDoMes = limitesMes[pessoa]?.[mesChave] != null;
         return (
           <Surface as="section" data-tour="gastos-pessoa">
             <div className="flex items-start justify-between gap-4">
@@ -180,6 +196,29 @@ export function TabGastos({
               </p>
               {obs && <p className="mt-1 text-xs text-fg-3 whitespace-pre-wrap break-words">{obs}</p>}
             </div>
+            {lim && (
+              <div className="mt-4">
+                <ProgressBar
+                  valor={lim.usado}
+                  maximo={lim.limite}
+                  rotulo={`${pessoa}: ${formatCurrency(lim.usado)} de ${formatCurrency(lim.limite)} do limite de ${nomeMes}`}
+                />
+                <p className={`mt-1.5 text-xs ${lim.passou ? "text-accent-ink" : "text-fg-2"}`}>
+                  {lim.passou ? "passou " : "pegou "}
+                  {lim.passou ? (
+                    <>
+                      <span className="valor">{formatCurrency(-lim.restante)}</span> do limite
+                    </>
+                  ) : (
+                    <>
+                      <span className="valor">{formatCurrency(lim.usado)}</span> de{" "}
+                      <span className="valor">{formatCurrency(lim.limite)}</span>
+                    </>
+                  )}
+                  {limiteSoDoMes ? ` · limite só de ${nomeMes}` : " · limite de todo mês"}
+                </p>
+              </div>
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
               {!estaQuitado && !estaFechado && (
                 <Button
@@ -219,6 +258,9 @@ export function TabGastos({
               )}
               <Button tamanho="sm" variante="fantasma" icone={<MessageSquare className="w-4 h-4" strokeWidth={1.5} />} onClick={() => handleAbrirObs(pessoa)}>
                 {obs ? "Editar observação" : "Observação"}
+              </Button>
+              <Button tamanho="sm" variante="fantasma" icone={<Gauge className="w-4 h-4" strokeWidth={1.5} />} onClick={() => setEditandoLimite(pessoa)}>
+                {lim ? "Alterar limite" : "Definir limite"}
               </Button>
             </div>
             {!estaFechado && !estaQuitado && (
@@ -322,6 +364,9 @@ export function TabGastos({
           )}
         </Surface>
       )}
+
+      {/* Aqui o limite abre em "só neste mês"; dá para trocar para todo mês. */}
+      <FolhaLimite pessoa={editandoLimite} escopoInicial="mes" onFechar={() => setEditandoLimite(null)} />
     </>
   );
 }

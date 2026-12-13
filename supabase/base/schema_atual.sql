@@ -199,6 +199,7 @@ CREATE TABLE pessoas (
   created_at  TIMESTAMPTZ DEFAULT now(),
   user_id     UUID,
   limite_mensal NUMERIC(12,2),
+  limites_por_mes JSONB NOT NULL DEFAULT '{}'::jsonb,
   CONSTRAINT pessoas_pkey PRIMARY KEY (id),
   CONSTRAINT pessoas_user_id_nome_key UNIQUE (user_id, nome)
 );

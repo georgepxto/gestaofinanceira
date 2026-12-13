@@ -55,9 +55,14 @@ interface AppContextType {
   handleAddPessoa: (onSuccess?: (nome: string) => void | Promise<void>) => Promise<void>;
   adicionarPessoa: (nome: string) => Promise<{ nome?: string; erro?: string }>;
   handleRemovePessoa: (nome: string) => Promise<void>;
-  /** Limite mensal de cada pessoa, pelo nome. Passar dele só avisa. */
+  /** Limite de cada pessoa no mês da tela (o só do mês ou o de todo mês). Passar dele só avisa. */
   limites: Record<string, number>;
-  definirLimite: (nome: string, limite: number | null) => Promise<boolean>;
+  /** O limite de todo mês de cada pessoa. */
+  limitesFixos: Record<string, number>;
+  /** Limites só de um mês: pessoa → "yyyy-MM" → valor. */
+  limitesMes: Record<string, Record<string, number>>;
+  /** Sem `mes`, o de todo mês; com `mes` ("yyyy-MM"), só daquele mês. null tira. */
+  definirLimite: (nome: string, limite: number | null, mes?: string) => Promise<boolean>;
 
   // Observações
   observacoesMes: Record<string, string>;
@@ -250,8 +255,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     adicionarPessoa,
     handleRemovePessoa,
     limites,
+    limitesFixos,
+    limitesMes,
     definirLimite,
-  } = usePessoas({ user });
+  } = usePessoas({ user, mesVisualizacao });
 
   const {
     observacoesMes,
@@ -450,6 +457,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     adicionarPessoa,
     handleRemovePessoa,
     limites,
+    limitesFixos,
+    limitesMes,
     definirLimite,
 
     // Observações

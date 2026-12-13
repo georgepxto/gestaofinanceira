@@ -1,19 +1,30 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { format } from "date-fns";
 import {
   supabase,
   isSupabaseConfigured,
   pessoasFunctions,
 } from "../lib/supabase";
 import { toast } from "../components/ui/Toaster";
+import { lerLimitesPorMes, limitesDoMes, type LimitesPorMes } from "../utils/limites";
 
 interface UsePessoasProps {
   user: { id: string } | null;
+  /** O mês na tela: o limite só de um mês vale no lugar do de todo mês. */
+  mesVisualizacao: Date;
 }
 
-export function usePessoas({ user }: UsePessoasProps) {
+export function usePessoas({ user, mesVisualizacao }: UsePessoasProps) {
   const [pessoas, setPessoas] = useState<string[]>([]);
   // Limite mensal de cada pessoa, pelo nome. Sem entrada = sem limite.
-  const [limites, setLimites] = useState<Record<string, number>>({});
+  const [limitesFixos, setLimites] = useState<Record<string, number>>({});
+  // Limite só de um mês, pessoa → "yyyy-MM" → valor. Vale no lugar do de todo mês.
+  const [limitesMes, setLimitesMes] = useState<LimitesPorMes>({});
+  const limitesMesRef = useRef(limitesMes);
+  limitesMesRef.current = limitesMes;
+  const mesChave = format(mesVisualizacao, "yyyy-MM");
+  // O que vale no mês da tela: é o que telas e formulários leem.
+  const limites = useMemo(() => limitesDoMes(limitesFixos, limitesMes, mesChave), [limitesFixos, limitesMes, mesChave]);
   const [pessoasLoaded, setPessoasLoaded] = useState<boolean>(false);
   const [novaPessoa, setNovaPessoa] = useState<string>("");
   const [showAddPessoa, setShowAddPessoa] = useState<boolean>(false);
@@ -27,6 +38,8 @@ export function usePessoas({ user }: UsePessoasProps) {
       setPessoas(data);
       const savedLimites = localStorage.getItem("pessoas_limites");
       setLimites(savedLimites ? JSON.parse(savedLimites) : {});
+      const savedLimitesMes = localStorage.getItem("pessoas_limites_mes");
+      setLimitesMes(savedLimitesMes ? JSON.parse(savedLimitesMes) : {});
       setPessoasLoaded(true);
       return;
     }
@@ -35,11 +48,15 @@ export function usePessoas({ user }: UsePessoasProps) {
       const data = await pessoasFunctions.getAll();
       setPessoas(data.map((p) => p.nome));
       const lim: Record<string, number> = {};
+      const limMes: LimitesPorMes = {};
       for (const p of data) {
         const v = Number(p.limite_mensal);
         if (p.limite_mensal != null && v > 0) lim[p.nome] = v;
+        const meses = lerLimitesPorMes(p.limites_por_mes);
+        if (Object.keys(meses).length > 0) limMes[p.nome] = meses;
       }
       setLimites(lim);
+      setLimitesMes(limMes);
     } catch (err) {
       console.error("Erro ao carregar pessoas:", err);
       setPessoas([]);
@@ -59,16 +76,37 @@ export function usePessoas({ user }: UsePessoasProps) {
     // Vazia também: senão excluir a última pessoa a deixava guardada.
     if (!isSupabaseConfigured && pessoasLoaded) {
       localStorage.setItem("pessoas", JSON.stringify(pessoas));
-      localStorage.setItem("pessoas_limites", JSON.stringify(limites));
+      localStorage.setItem("pessoas_limites", JSON.stringify(limitesFixos));
+      localStorage.setItem("pessoas_limites_mes", JSON.stringify(limitesMes));
     }
-  }, [pessoas, limites, pessoasLoaded]);
+  }, [pessoas, limitesFixos, limitesMes, pessoasLoaded]);
 
   /**
-   * Define o limite mensal da pessoa (null ou 0 tira). Passar do limite só
-   * avisa: os lançamentos continuam entrando normalmente.
+   * Define o limite da pessoa (null ou 0 tira). Sem `mes`, é o de todo mês;
+   * com `mes` ("yyyy-MM"), vale só naquele mês, no lugar do de todo mês.
+   * Passar do limite só avisa: os lançamentos continuam entrando normalmente.
    */
-  const definirLimite = async (nome: string, limite: number | null): Promise<boolean> => {
+  const definirLimite = async (nome: string, limite: number | null, mes?: string): Promise<boolean> => {
     const valor = limite && limite > 0 ? Math.round(limite * 100) / 100 : null;
+    if (mes) {
+      const meses = { ...(limitesMesRef.current[nome] || {}) };
+      if (valor === null) delete meses[mes];
+      else meses[mes] = valor;
+      if (isSupabaseConfigured && supabase) {
+        const ok = await pessoasFunctions.updateLimitesPorMes(nome, meses);
+        if (!ok) {
+          toast.error(`Não foi possível salvar o limite de ${nome} para o mês. Tente de novo.`);
+          return false;
+        }
+      }
+      setLimitesMes((prev) => {
+        const novo = { ...prev };
+        if (Object.keys(meses).length === 0) delete novo[nome];
+        else novo[nome] = meses;
+        return novo;
+      });
+      return true;
+    }
     if (isSupabaseConfigured && supabase) {
       const ok = await pessoasFunctions.updateLimite(nome, valor);
       if (!ok) {
@@ -151,6 +189,12 @@ export function usePessoas({ user }: UsePessoasProps) {
       delete novo[nome];
       return novo;
     });
+    setLimitesMes((prev) => {
+      if (!(nome in prev)) return prev;
+      const novo = { ...prev };
+      delete novo[nome];
+      return novo;
+    });
   };
 
   return {
@@ -158,6 +202,8 @@ export function usePessoas({ user }: UsePessoasProps) {
     setPessoas,
     pessoasLoaded,
     limites,
+    limitesFixos,
+    limitesMes,
     definirLimite,
     novaPessoa,
     setNovaPessoa,
