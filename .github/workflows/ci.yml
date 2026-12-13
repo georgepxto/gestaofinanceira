@@ -7,16 +7,18 @@ on:
 
 jobs:
   verificar:
-    runs-on: ubuntu-latest
+    # Imagem fixa: quando o ubuntu-latest muda de versão, o instalador do
+    # Playwright pode não conhecer o sistema novo e o passo do navegador quebra.
+    runs-on: ubuntu-24.04
     # A conta só de teste. Sem estes segredos cadastrados no repositório, o
     # passo "Telas logadas" é pulado e o resto roda igual.
     env:
       E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -40,8 +42,16 @@ jobs:
 
       # Landing e login num navegador de verdade. Não entram em conta nenhuma,
       # então o Supabase daqui é de mentira: só precisa existir para o app abrir.
+      # Baixa do apt e do CDN do Playwright: uma falha de rede passageira não
+      # pode derrubar o CI, então tenta até três vezes.
       - name: Navegador dos testes de tela
-        run: npx playwright install --with-deps chromium
+        run: |
+          for tentativa in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "Tentativa $tentativa falhou; tentando de novo em 15s."
+            sleep 15
+          done
+          exit 1
 
       - name: Telas públicas
         run: npx playwright test tests/e2e/public-visual.spec.ts
