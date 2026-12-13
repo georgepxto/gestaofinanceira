@@ -90,11 +90,11 @@ export function TabGastos({
   const nomeMes = format(mesVisualizacao, "MMMM", { locale: ptBR });
   // Os chips de pessoa mostram o total do mês de cada uma — sem os filtros.
   const { resumoDoMes, limites, limitesMes } = useAppContext();
+  const totalDoMes = (pessoa: string) => resumoDoMes.find((r) => r.pessoa === pessoa)?.total || 0;
   // Limite do mês: o que cada pessoa pegou no mês contra o limite que vale nele.
   const [editandoLimite, setEditandoLimite] = useState<string | null>(null);
   const limiteDoMes = (pessoa: string) => situacaoDoLimite(limites[pessoa], totalDoMes(pessoa));
   const passaram = resumoDoMes.filter((r) => limiteDoMes(r.pessoa)?.passou).map((r) => r.pessoa);
-  const totalDoMes = (pessoa: string) => resumoDoMes.find((r) => r.pessoa === pessoa)?.total || 0;
   const resumoPessoa = filtroPessoaGasto ? resumoDoMes.find((r) => r.pessoa === filtroPessoaGasto) : undefined;
 
   // Lançamentos por dia do mês na tela (a parcela cai no mesmo dia da primeira).
