@@ -23,9 +23,10 @@ import { CampoInteiro,
 import { MoneyInput } from "../ui/MoneyInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Button } from "../ui/Button";
-import { format, parseISO } from "date-fns";
+import { AvisoLimite } from "../ui/AvisoLimite";
+import { addMonths, format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { proximaFatura } from "../../utils/fatura";
+import { dataNaFatura, mesDaFatura, proximaFatura } from "../../utils/fatura";
 
 interface FormGastoProps {
   show: boolean;
@@ -43,6 +44,10 @@ interface FormGastoProps {
   onClose: () => void;
   onFormChange: (data: MeuGastoForm) => void;
   onSubmit: () => void;
+  /** Limite mensal de cada pessoa: passar dele só avisa. */
+  limites?: Record<string, number>;
+  /** O que cada pessoa já pegou no mês, sem o gasto em edição. */
+  pegouNoMes?: Record<string, number>;
 }
 
 const NATUREZAS: { valor: MeuGastoForm["categoria"]; rotulo: string }[] = [
@@ -73,6 +78,8 @@ export const FormGasto: React.FC<FormGastoProps> = ({
   onClose,
   onFormChange,
   onSubmit,
+  limites = {},
+  pegouNoMes = {},
 }) => {
   const { categorias } = useCategorias("gasto");
   // Categoria excluída depois do lançamento continua listada: sem isto o chip
@@ -172,6 +179,50 @@ export const FormGasto: React.FC<FormGastoProps> = ({
     divide && valorDaConta > 0 && parseCurrency(formData.minha_parte || "") > valorDaConta + 0.004
       ? `Sua parte não pode passar do valor ${antiga ? "da parcela" : "da conta"} (${formatCurrency(valorDaConta)}).`
       : null;
+
+  // A parte de cada pessoa por mês: a conta menos a sua parte, por igual; na
+  // compra parcelada nova, dividida pelas parcelas.
+  const pessoasDaDivisao = formData.dividido_com_pessoas?.length
+    ? formData.dividido_com_pessoas
+    : formData.dividido_com
+      ? [formData.dividido_com]
+      : [];
+  const restoDaConta = Math.max(valorDaConta - parseCurrency(formData.minha_parte || ""), 0);
+  const partePorMes =
+    pessoasDaDivisao.length > 0
+      ? restoDaConta / pessoasDaDivisao.length / (fixo || antiga ? 1 : numParcelas)
+      : 0;
+
+  // Fatura do dividido no crédito: sempre dita, e dá para mandar para outra.
+  // A fatura sai da data (a mesma regra de Cartões e do Início), então escolher
+  // outra fatura move a data do lançamento para um dia que cai nela. A data que
+  // a pessoa escolheu fica guardada aqui para a fatura "natural" não se perder.
+  const [dataEscolhida, setDataEscolhida] = useState(formData.data);
+  useEffect(() => {
+    if (show) setDataEscolhida(formData.data);
+    // Só na abertura.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show]);
+  const mostraFatura = dividido && credito && !antiga && !!cartaoEscolhido && !!dataEscolhida;
+  const faturaNatural = mostraFatura ? mesDaFatura(dataEscolhida, cartaoEscolhido!) : "";
+  const faturaAtual = mostraFatura ? mesDaFatura(formData.data, cartaoEscolhido!) : "";
+  const somarMes = (mes: string, n: number) => format(addMonths(parseISO(`${mes}-01`), n), "yyyy-MM");
+  const opcoesFatura = mostraFatura
+    ? Array.from(new Set([-2, -1, 0, 1, 2].map((n) => somarMes(faturaNatural, n)).concat(faturaAtual))).sort()
+    : [];
+  const rotuloFatura = (mes: string) => {
+    const d = parseISO(`${mes}-01`);
+    return format(d, d.getFullYear() === new Date().getFullYear() ? "MMMM" : "MMM yyyy", { locale: ptBR });
+  };
+  const escolherFatura = (mes: string) => {
+    if (!cartaoEscolhido) return;
+    const dia = parseInt(dataEscolhida.substring(8, 10), 10) || 1;
+    set({ data: mes === faturaNatural ? dataEscolhida : dataNaFatura(cartaoEscolhido, mes, dia) });
+  };
+  const mudarData = (data: string) => {
+    setDataEscolhida(data);
+    set({ data });
+  };
 
   const alternarAntiga = (ligar: boolean) =>
     set(
@@ -323,6 +374,15 @@ export const FormGasto: React.FC<FormGastoProps> = ({
           >
             <MoneyInput id="gasto-minha-parte" value={formData.minha_parte} onChange={(minha_parte) => set({ minha_parte })} />
             {erroParte && <p role="alert" className="mt-1.5 text-xs text-danger-ink">{erroParte}</p>}
+            {partePorMes > 0 && (
+              <div className="mt-2">
+                <AvisoLimite
+                  partes={pessoasDaDivisao.map((pessoa) => ({ pessoa, valor: partePorMes }))}
+                  limites={limites}
+                  pegouNoMes={pegouNoMes}
+                />
+              </div>
+            )}
           </Campo>
         </>
       )}
@@ -445,7 +505,34 @@ export const FormGasto: React.FC<FormGastoProps> = ({
           />
         </Campo>
       ) : (
-        <EscolhaData valor={formData.data} onChange={(data) => set({ data })} />
+        <EscolhaData valor={dataEscolhida || formData.data} onChange={mudarData} />
+      )}
+
+      {mostraFatura && (
+        <Campo
+          rotulo={
+            <>
+              Vai para a fatura de <span className="text-fg capitalize">{nomeMes(faturaAtual)}</span>
+            </>
+          }
+          dica={
+            faturaAtual === faturaNatural
+              ? `Pela data da compra, esta é a fatura do ${cartaoEscolhido!.nome}. Toque em outra para mudar.`
+              : `Fora da fatura natural (${rotuloFatura(faturaNatural)}): o lançamento fica com a data de ${format(parseISO(formData.data), "dd/MM/yyyy")} para cair nela.`
+          }
+        >
+          <Chips>
+            {opcoesFatura.map((mes) => (
+              <Chip key={mes} ativo={faturaAtual === mes} onClick={() => escolherFatura(mes)}>
+                <span className="capitalize">{rotuloFatura(mes)}</span>
+              </Chip>
+            ))}
+          </Chips>
+        </Campo>
+      )}
+
+      {dividido && credito && !antiga && !cartaoEscolhido && cartoes.length > 0 && (
+        <p className="text-xs text-fg-2">Escolha o cartão para ver em qual fatura o lançamento entra.</p>
       )}
 
       {/* A conta é o que faz o gasto entrar no saldo: fica à vista, não em

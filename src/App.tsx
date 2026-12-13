@@ -24,6 +24,7 @@ import {
 import { AppProvider, useAppContext } from "./context";
 import { ThemeProvider } from "./hooks/useTheme";
 import { useNotifications } from "./hooks/useNotifications";
+import { pegouNoMesPorPessoa } from "./utils/limites";
 import "./index.css";
 
 // A landing e o login só servem a quem está fora: com eles no chunk de entrada,
@@ -95,6 +96,8 @@ function ModaisDoApp() {
     resetFormGasto,
     pessoas,
     adicionarPessoa,
+    limites,
+    parcelasDoMes,
     gastosFixos,
     showFormDivida,
     setShowFormDivida,
@@ -138,6 +141,14 @@ function ModaisDoApp() {
     saving,
     error,
   } = useAppContext();
+
+  // O que cada pessoa já pegou no mês, para o aviso de limite. Sem o lançamento
+  // em edição: o formulário soma o valor novo dele.
+  const pegouNoMesSemEmprestimo = pegouNoMesPorPessoa(parcelasDoMes, (g) => g.id === editandoGasto?.id);
+  const pegouNoMesSemMeuGasto = pegouNoMesPorPessoa(
+    parcelasDoMes,
+    (g) => !!editandoMeuGasto && g.origem_id === editandoMeuGasto.id,
+  );
 
   // Fetch cartões para o modal
   const [cartoes, setCartoes] = useState<CartaoCredito[]>([]);
@@ -204,6 +215,8 @@ function ModaisDoApp() {
         pessoas={pessoas}
         onAdicionarPessoa={adicionarPessoa}
         fixos={gastosFixos}
+        limites={limites}
+        pegouNoMes={pegouNoMesSemMeuGasto}
         onClose={() => resetFormMeuGasto()}
         onFormChange={setFormMeuGasto}
         onSubmit={handleSaveMeuGasto}
@@ -301,6 +314,8 @@ function ModaisDoApp() {
         onClose={() => resetFormGasto()}
         onFormChange={setFormData}
         onSubmit={handleSubmit}
+        limites={limites}
+        pegouNoMes={pegouNoMesSemEmprestimo}
       />
 
       {/* Modal de Nova Dívida */}

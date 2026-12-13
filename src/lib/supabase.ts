@@ -309,7 +309,7 @@ export const saldosFunctions = {
 };
 
 export const pessoasFunctions = {
-  async getAll(): Promise<{ id: string; nome: string }[]> {
+  async getAll(): Promise<{ id: string; nome: string; limite_mensal?: number | null }[]> {
     if (!supabase) return [];
     const { data, error } = await supabase
       .from("pessoas")
@@ -339,6 +339,23 @@ export const pessoasFunctions = {
 
     if (error) {
       console.error("Erro ao criar pessoa:", error);
+      return false;
+    }
+
+    return true;
+  },
+
+  /** Limite mensal da pessoa; null tira o limite. */
+  async updateLimite(nome: string, limite: number | null): Promise<boolean> {
+    if (!supabase) return false;
+    // RLS já restringe às pessoas do usuário; o nome é único por usuário.
+    const { error } = await supabase
+      .from("pessoas")
+      .update({ limite_mensal: limite })
+      .eq("nome", nome);
+
+    if (error) {
+      console.error("Erro ao salvar limite:", error);
       return false;
     }
 

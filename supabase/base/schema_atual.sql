@@ -198,6 +198,7 @@ CREATE TABLE pessoas (
   nome        VARCHAR NOT NULL,
   created_at  TIMESTAMPTZ DEFAULT now(),
   user_id     UUID,
+  limite_mensal NUMERIC(12,2),
   CONSTRAINT pessoas_pkey PRIMARY KEY (id),
   CONSTRAINT pessoas_user_id_nome_key UNIQUE (user_id, nome)
 );

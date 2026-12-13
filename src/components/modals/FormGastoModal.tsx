@@ -7,6 +7,7 @@ import { useCategorias } from "../../hooks/useCategorias";
 import { FormSheet, Campo, Chip, Chips, EscolhaParcelas, MaisOpcoes, campoClasse } from "../ui/FormSheet";
 import { MoneyInput } from "../ui/MoneyInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { AvisoLimite } from "../ui/AvisoLimite";
 
 interface FormGastoModalProps {
   show: boolean;
@@ -20,6 +21,10 @@ interface FormGastoModalProps {
   onClose: () => void;
   onFormChange: (data: GastoForm) => void;
   onSubmit: (e: React.FormEvent) => void;
+  /** Limite mensal de cada pessoa: passar dele só avisa. */
+  limites?: Record<string, number>;
+  /** O que cada pessoa já pegou no mês, sem o empréstimo em edição. */
+  pegouNoMes?: Record<string, number>;
 }
 
 /**
@@ -38,6 +43,8 @@ export const FormGastoModal: React.FC<FormGastoModalProps> = ({
   onClose,
   onFormChange,
   onSubmit,
+  limites = {},
+  pegouNoMes = {},
 }) => {
   const { categorias } = useCategorias("gasto");
   // Gasto gravado numa categoria excluída depois continua listado — sem isto o
@@ -45,6 +52,9 @@ export const FormGastoModal: React.FC<FormGastoModalProps> = ({
   const categoriasDoForm = comCategoriaAtual(categorias, formData.categoria);
   const set = (parcial: Partial<GastoForm>) => onFormChange({ ...formData, ...parcial });
   const credito = formData.tipo === "credito";
+  // O que entra por mês para a pessoa: a parcela, ou o valor todo se for fixo.
+  const valorTotal = parseCurrency(formData.valor_total);
+  const porMes = formData.recorrente ? valorTotal : valorTotal / Math.max(1, formData.num_parcelas || 1);
 
   return (
     <FormSheet
@@ -88,6 +98,11 @@ export const FormGastoModal: React.FC<FormGastoModalProps> = ({
           </Chips>
         ) : (
           <p className="text-sm text-fg-2">Nenhuma pessoa cadastrada.</p>
+        )}
+        {formData.pessoa && porMes > 0 && (
+          <div className="mt-2">
+            <AvisoLimite partes={[{ pessoa: formData.pessoa, valor: porMes }]} limites={limites} pegouNoMes={pegouNoMes} />
+          </div>
         )}
       </Campo>
 

@@ -52,9 +52,12 @@ interface AppContextType {
   showAddPessoa: boolean;
   setShowAddPessoa: (show: boolean) => void;
   fetchPessoas: () => Promise<void>;
-  handleAddPessoa: (onSuccess?: (nome: string) => void) => Promise<void>;
+  handleAddPessoa: (onSuccess?: (nome: string) => void | Promise<void>) => Promise<void>;
   adicionarPessoa: (nome: string) => Promise<{ nome?: string; erro?: string }>;
   handleRemovePessoa: (nome: string) => Promise<void>;
+  /** Limite mensal de cada pessoa, pelo nome. Passar dele só avisa. */
+  limites: Record<string, number>;
+  definirLimite: (nome: string, limite: number | null) => Promise<boolean>;
 
   // Observações
   observacoesMes: Record<string, string>;
@@ -191,7 +194,7 @@ const AppContext = createContext<Loja | undefined>(undefined);
 
 /** Ação: algo que só se chama em resposta a um evento, nunca durante o render. */
 const ehAcao = (campo: string, valor: unknown) =>
-  typeof valor === "function" && /^(handle|set|reset)[A-Z]|^(navegarMes|irParaHoje|adicionarPessoa)$/.test(campo);
+  typeof valor === "function" && /^(handle|set|reset)[A-Z]|^(navegarMes|irParaHoje|adicionarPessoa|definirLimite)$/.test(campo);
 
 function lerCampo(loja: Loja, campo: Campo): unknown {
   const valor = loja.atual[campo];
@@ -246,6 +249,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     handleAddPessoa,
     adicionarPessoa,
     handleRemovePessoa,
+    limites,
+    definirLimite,
   } = usePessoas({ user });
 
   const {
@@ -444,6 +449,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     handleAddPessoa,
     adicionarPessoa,
     handleRemovePessoa,
+    limites,
+    definirLimite,
 
     // Observações
     observacoesMes,

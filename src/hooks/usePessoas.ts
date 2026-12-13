@@ -12,6 +12,8 @@ interface UsePessoasProps {
 
 export function usePessoas({ user }: UsePessoasProps) {
   const [pessoas, setPessoas] = useState<string[]>([]);
+  // Limite mensal de cada pessoa, pelo nome. Sem entrada = sem limite.
+  const [limites, setLimites] = useState<Record<string, number>>({});
   const [pessoasLoaded, setPessoasLoaded] = useState<boolean>(false);
   const [novaPessoa, setNovaPessoa] = useState<string>("");
   const [showAddPessoa, setShowAddPessoa] = useState<boolean>(false);
@@ -23,6 +25,8 @@ export function usePessoas({ user }: UsePessoasProps) {
       const saved = localStorage.getItem("pessoas");
       const data = saved ? JSON.parse(saved) : [];
       setPessoas(data);
+      const savedLimites = localStorage.getItem("pessoas_limites");
+      setLimites(savedLimites ? JSON.parse(savedLimites) : {});
       setPessoasLoaded(true);
       return;
     }
@@ -30,6 +34,12 @@ export function usePessoas({ user }: UsePessoasProps) {
     try {
       const data = await pessoasFunctions.getAll();
       setPessoas(data.map((p) => p.nome));
+      const lim: Record<string, number> = {};
+      for (const p of data) {
+        const v = Number(p.limite_mensal);
+        if (p.limite_mensal != null && v > 0) lim[p.nome] = v;
+      }
+      setLimites(lim);
     } catch (err) {
       console.error("Erro ao carregar pessoas:", err);
       setPessoas([]);
@@ -49,12 +59,35 @@ export function usePessoas({ user }: UsePessoasProps) {
     // Vazia também: senão excluir a última pessoa a deixava guardada.
     if (!isSupabaseConfigured && pessoasLoaded) {
       localStorage.setItem("pessoas", JSON.stringify(pessoas));
+      localStorage.setItem("pessoas_limites", JSON.stringify(limites));
     }
-  }, [pessoas, pessoasLoaded]);
+  }, [pessoas, limites, pessoasLoaded]);
+
+  /**
+   * Define o limite mensal da pessoa (null ou 0 tira). Passar do limite só
+   * avisa: os lançamentos continuam entrando normalmente.
+   */
+  const definirLimite = async (nome: string, limite: number | null): Promise<boolean> => {
+    const valor = limite && limite > 0 ? Math.round(limite * 100) / 100 : null;
+    if (isSupabaseConfigured && supabase) {
+      const ok = await pessoasFunctions.updateLimite(nome, valor);
+      if (!ok) {
+        toast.error(`Não foi possível salvar o limite de ${nome}. Tente de novo.`);
+        return false;
+      }
+    }
+    setLimites((prev) => {
+      const novo = { ...prev };
+      if (valor === null) delete novo[nome];
+      else novo[nome] = valor;
+      return novo;
+    });
+    return true;
+  };
 
   // Adicionar nova pessoa
   const handleAddPessoa = async (
-    onSuccess?: (nome: string) => void
+    onSuccess?: (nome: string) => void | Promise<void>
   ) => {
     const nome = novaPessoa.trim();
     if (nome && !pessoas.includes(nome)) {
@@ -77,7 +110,7 @@ export function usePessoas({ user }: UsePessoasProps) {
       setPessoas((prev) => [...prev, nome]);
       setNovaPessoa("");
       setShowAddPessoa(false);
-      onSuccess?.(nome);
+      await onSuccess?.(nome);
       toast.success(`A pessoa ${nome} foi adicionada com sucesso!`);
     }
   };
@@ -112,12 +145,20 @@ export function usePessoas({ user }: UsePessoasProps) {
       }
     }
     setPessoas((prev) => prev.filter((p) => p !== nome));
+    setLimites((prev) => {
+      if (!(nome in prev)) return prev;
+      const novo = { ...prev };
+      delete novo[nome];
+      return novo;
+    });
   };
 
   return {
     pessoas,
     setPessoas,
     pessoasLoaded,
+    limites,
+    definirLimite,
     novaPessoa,
     setNovaPessoa,
     showAddPessoa,

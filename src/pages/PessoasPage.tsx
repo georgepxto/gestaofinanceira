@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Plus, Trash2, Banknote, Users } from "lucide-react";
+import { Plus, Trash2, Banknote, Users, Gauge } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -7,7 +7,9 @@ import { useAppContext } from "../context";
 import { GuidedTourOverlay } from "../components/GuidedTourOverlay";
 import { PageHeader } from "../components/ui/PageHeader";
 import { useGuidedTour, usePageTutorialHelpButton, useIsMobile } from "../hooks";
-import { formatCurrency } from "../utils/calculations";
+import { formatCurrency, formatCurrencyValue, parseCurrency } from "../utils/calculations";
+import { situacaoDoLimite } from "../utils/limites";
+import { MoneyInput } from "../components/ui/MoneyInput";
 import { formatPercent } from "../utils/dinheiro";
 import { pendenciasDaPessoa } from "../utils/receber";
 import { TUTORIAL_TITLES } from "../utils/tutorial";
@@ -93,6 +95,8 @@ export const PessoasPage = () => {
     setFiltroPessoaGasto,
     setFiltroPessoaDivida,
     setFiltroStatusDivida,
+    limites,
+    definirLimite,
   } = ctx;
   const navigate = useNavigate();
 
@@ -100,6 +104,11 @@ export const PessoasPage = () => {
   const [adding, setAdding] = useState(false);
   const [pessoaAberta, setPessoaAberta] = useState<string | null>(null);
   const [pagando, setPagando] = useState<string | null>(null);
+  // Limite por mês: no cadastro (opcional) e na folha "Limite por mês".
+  const [limiteNovo, setLimiteNovo] = useState("");
+  const [editandoLimite, setEditandoLimite] = useState<string | null>(null);
+  const [valorLimite, setValorLimite] = useState("");
+  const [salvandoLimite, setSalvandoLimite] = useState(false);
   const isMobile = useIsMobile();
   // "Nova pessoa" é o botão laranja desta tela no desktop.
   useAcaoPrincipalDaPagina(!isMobile);
@@ -141,9 +150,25 @@ export const PessoasPage = () => {
   const handleAdd = async () => {
     if (!novaPessoa.trim()) return;
     setAdding(true);
-    await handleAddPessoa();
+    const limite = parseCurrency(limiteNovo);
+    await handleAddPessoa(async (nome) => {
+      if (limite > 0) await definirLimite(nome, limite);
+    });
     setAdding(false);
     setShowAddForm(false);
+    setLimiteNovo("");
+  };
+
+  const abrirLimite = (nome: string) => {
+    setValorLimite(limites[nome] ? formatCurrencyValue(limites[nome]) : "");
+    setEditandoLimite(nome);
+  };
+  const salvarLimite = async (limite: number | null) => {
+    if (!editandoLimite) return;
+    setSalvandoLimite(true);
+    const ok = await definirLimite(editandoLimite, limite);
+    setSalvandoLimite(false);
+    if (ok) setEditandoLimite(null);
   };
 
   const handleDelete = (nome: string) => {
@@ -160,11 +185,16 @@ export const PessoasPage = () => {
 
   const mesNome = format(mesVisualizacao, "MMMM", { locale: ptBR });
   const linhas = pessoas
-    .map((nome) => ({ nome, p: pendenciasDaPessoa(nome, ctx) }))
+    .map((nome) => {
+      const p = pendenciasDaPessoa(nome, ctx);
+      // O limite olha o que a pessoa pegou no mês, pago ou não.
+      return { nome, p, lim: situacaoDoLimite(limites[nome], p.mes.total) };
+    })
     .sort((a, b) => b.p.total - a.p.total || a.nome.localeCompare(b.nome));
   const totalGeral = linhas.reduce((s, l) => s + l.p.total, 0);
   const devendo = linhas.filter((l) => l.p.total > 0);
   const maior = devendo[0];
+  const passaram = linhas.filter((l) => l.lim?.passou);
 
   const aberta = linhas.find((l) => l.nome === pessoaAberta) ?? null;
 
@@ -229,6 +259,13 @@ export const PessoasPage = () => {
             meta={maior.nome}
           />
         )}
+        {passaram.length > 0 && (
+          <Kpi
+            rotulo="Passaram do limite"
+            valor={<span className="text-[20px] tabular-nums text-accent-ink">{passaram.length}</span>}
+            meta={passaram.map((l) => l.nome).join(", ")}
+          />
+        )}
       </KpiStrip>
 
       <Surface as="section" data-tour="devedores-lista">
@@ -242,7 +279,7 @@ export const PessoasPage = () => {
           />
         ) : (
           <ListGroup>
-            {linhas.map(({ nome, p }) => {
+            {linhas.map(({ nome, p, lim }) => {
               const partes = [
                 p.mes.falta > 0 && `${formatCurrency(p.mes.falta)} de ${mesNome}`,
                 p.emCobrancas > 0 && `${formatCurrency(p.emCobrancas)} em ${p.cobrancas.length === 1 ? "cobrança" : "cobranças"}`,
@@ -253,7 +290,21 @@ export const PessoasPage = () => {
                   dataTour="devedores-item-acoes"
                   iconeCru={<Avatar nome={nome} />}
                   titulo={nome}
-                  meta={partes.length > 0 ? partes.join(" · ") : "não deve nada"}
+                  meta={
+                    <>
+                      {partes.length > 0 ? partes.join(" · ") : "não deve nada"}
+                      {lim?.passou && <span className="text-accent-ink"> · passou do limite</span>}
+                    </>
+                  }
+                  rodape={
+                    lim && (
+                      <ProgressBar
+                        valor={lim.usado}
+                        maximo={lim.limite}
+                        rotulo={`${nome}: ${formatCurrency(lim.usado)} de ${formatCurrency(lim.limite)} do limite do mês`}
+                      />
+                    )
+                  }
                   valor={formatCurrency(p.total)}
                   subvalor={p.total > 0 ? "deve no total" : undefined}
                   pago={p.total === 0}
@@ -268,6 +319,11 @@ export const PessoasPage = () => {
                           },
                         ]
                       : []),
+                    {
+                      rotulo: lim ? "Alterar limite" : "Definir limite",
+                      icone: <Gauge className="w-4 h-4" strokeWidth={1.5} />,
+                      onClick: () => abrirLimite(nome),
+                    },
                     {
                       rotulo: "Excluir",
                       icone: <Trash2 className="w-4 h-4" strokeWidth={1.5} />,
@@ -305,6 +361,38 @@ export const PessoasPage = () => {
                 Registrar pagamento
               </Button>
             )}
+
+            <section>
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="text-sm text-fg">Limite por mês</h3>
+                <button type="button" onClick={() => abrirLimite(aberta.nome)} className="text-xs text-fg-2 hover:text-fg underline underline-offset-2 transition-colors min-h-[44px] md:min-h-0">
+                  {aberta.lim ? "Alterar" : "Definir limite"}
+                </button>
+              </div>
+              {aberta.lim ? (
+                <div className="mt-2">
+                  <ProgressBar
+                    valor={aberta.lim.usado}
+                    maximo={aberta.lim.limite}
+                    rotulo={`${aberta.nome}: ${formatCurrency(aberta.lim.usado)} de ${formatCurrency(aberta.lim.limite)} do limite do mês`}
+                    legenda={[
+                      { rotulo: `Pegou em ${mesNome}`, valor: formatCurrency(aberta.lim.usado) },
+                      { rotulo: "Limite", valor: formatCurrency(aberta.lim.limite) },
+                      aberta.lim.passou
+                        ? { rotulo: "Passou", valor: formatCurrency(-aberta.lim.restante), tom: "perigo" as const }
+                        : { rotulo: "Livre", valor: formatCurrency(aberta.lim.restante) },
+                    ]}
+                  />
+                  {aberta.lim.passou && (
+                    <p className="mt-2 text-xs text-accent-ink">
+                      Passou do limite. Os lançamentos continuam entrando normalmente.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-fg-2">Sem limite. Defina um valor para ser avisado quando passar.</p>
+              )}
+            </section>
 
             <section>
               <div className="flex items-baseline justify-between gap-3">
@@ -411,6 +499,7 @@ export const PessoasPage = () => {
         onFechar={() => {
           setShowAddForm(false);
           setNovaPessoa("");
+          setLimiteNovo("");
         }}
         onEnviar={handleAdd}
         rotuloEnviar="Adicionar pessoa"
@@ -428,6 +517,43 @@ export const PessoasPage = () => {
             className={campoClasse}
           />
         </Campo>
+        <Campo
+          rotulo="Limite por mês (opcional)"
+          htmlFor="devedor-limite"
+          dica="Quanto ela pode pegar por mês. Passando disso você só recebe um aviso."
+        >
+          <MoneyInput id="devedor-limite" value={limiteNovo} onChange={setLimiteNovo} />
+        </Campo>
+      </FormSheet>
+
+      {/* Limite por mês */}
+      <FormSheet
+        aberto={!!editandoLimite}
+        titulo={editandoLimite && limites[editandoLimite] ? "Alterar limite" : "Definir limite"}
+        aviso={editandoLimite ? `Quanto ${editandoLimite} pode pegar por mês. Passando disso, só aparece um aviso.` : undefined}
+        onFechar={() => setEditandoLimite(null)}
+        onEnviar={() => salvarLimite(parseCurrency(valorLimite))}
+        rotuloEnviar="Salvar limite"
+        enviando={salvandoLimite}
+        podeEnviar={parseCurrency(valorLimite) > 0}
+        valor={
+          <MoneyInput
+            tamanho="heroi"
+            value={valorLimite}
+            onChange={setValorLimite}
+            aria-label="Limite por mês"
+            data-autofocus
+          />
+        }
+        acaoRodape={
+          editandoLimite && limites[editandoLimite] ? (
+            <Button variante="fantasma" onClick={() => salvarLimite(null)} disabled={salvandoLimite}>
+              Tirar limite
+            </Button>
+          ) : undefined
+        }
+      >
+        {null}
       </FormSheet>
 
       <GuidedTourOverlay
